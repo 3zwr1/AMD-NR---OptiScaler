@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: "💬 Discord Support (Fastest Help)"
+    url: https://discord.gg/AMDNR
+    about: Ask questions, get setup help, and share COLLECT LOGS in #bug-report.
+  - name: "❓ FAQ & Troubleshooting"
+    url: https://github.com/3zwr1/AMD-NR---OptiScaler/blob/main/docs/FAQ.md
+    about: Check common fixes for crashes, ReShade, FSR 4, Ray Regeneration, Anywhere & Desktop NR first.
+  - name: "⬇️ Latest AMDNR Launcher"
+    url: https://github.com/3zwr1/AMD-NR---OptiScaler/releases/latest
+    about: Always verify you are testing on the latest AMDNR release before opening an issue.

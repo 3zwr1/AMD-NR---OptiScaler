@@ -1,0 +1,76 @@
+name: "🐛 Bug Report"
+description: Report a crash, visual artifact, FPS regression, or launcher issue (please attach COLLECT LOGS .zip).
+title: "[Bug]: "
+labels: ["bug", "needs-logs"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **AMDNR**! Every report with a **`COLLECT LOGS .zip`** from AMDNR Launcher helps us diagnose and fix issues fast.
+        Please check the [FAQ](https://github.com/3zwr1/AMD-NR---OptiScaler/blob/main/docs/FAQ.md) and confirm you tested on the [latest release](https://github.com/3zwr1/AMD-NR---OptiScaler/releases/latest).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - In-Game Mod (OptiScaler.dll)
+        - AMDNR Anywhere (Play Anywhere)
+        - Desktop NR (Classic / Stream-Visible)
+        - Video NR
+        - AMDNR Launcher
+        - Neural Runtime (Mochi / lmxxf / Daniel)
+        - Ray Regeneration (FSR-RR / WrongGPU-RR)
+    validations:
+      required: true
+
+  - type: input
+    id: versions
+    attributes:
+      label: AMDNR & Launcher Version
+      placeholder: "e.g. AMDNR 0.3.5.8.30 + Launcher 0.3.5.141 + Mochi 0.1.1"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: GPU, Driver & OS
+      placeholder: "e.g. RX 9070 XT, Adrenalin 26.11.x, Windows 11 24H2"
+    validations:
+      required: true
+
+  - type: input
+    id: game
+    attributes:
+      label: Game & API
+      placeholder: "e.g. Cyberpunk 2077 (DX12) / S.T.A.L.K.E.R. Anomaly (DX11)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened & Steps to Reproduce
+      description: Explain what you expected vs. what happened, your Upscaler / Frame Gen / NR settings, and whether a previous version worked.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: COLLECT LOGS .zip & Screenshots
+      description: Drag and drop your `COLLECT LOGS` `.zip` from AMDNR Launcher (plus any screenshot showing the `ShowFps` overlay / `Insert` menu).
+      placeholder: "Attach your COLLECT LOGS .zip here..."
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Quick Checks
+      options:
+        - label: I tested on the latest release from GitHub / AMDNR Launcher.
+          required: true
+        - label: This is a single-player / offline mode (no kernel anti-cheat multiplayer).
+          required: true

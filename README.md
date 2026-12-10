@@ -138,7 +138,7 @@
 
 ## Credits & Open-Source Attribution
 
-AMDNR is built and maintained by **3zwr1**, **GIGI756**, and **Emion**, standing on the shoulders of an incredible open-source community:
+AMDNR is built and maintained by **3zwr1**, **GIGI756**, and **Emion** **JOO**, standing on the shoulders of an incredible open-source community:
 
 - **[OptiScaler](https://github.com/optiscaler/OptiScaler)** (`GPL-3.0`) — Core upscaler, frame generation & hook framework
 - **Daniel Blanco (`danielblnc`)** — DLSS-NR on AMD / NeuralHub runtime

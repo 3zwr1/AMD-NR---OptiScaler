@@ -71,4 +71,4 @@
 ## Aide & Crédits
 
 - **Discord :** [https://discord.gg/AMDNR](https://discord.gg/AMDNR) · **FAQ :** [docs/FAQ.md](../FAQ.md) · **Signaler un bug :** Cliquez sur **COLLECT LOGS** dans le Launcher puis ouvrez un [Bug Report](https://github.com/3zwr1/AMD-NR---OptiScaler/issues/new?template=bug_report.yml).
-- Développé et maintenu par **3zwr1**, **GIGI756** et **Emion**, avec gratitude envers **OptiScaler (`GPL-3.0`)**, **Daniel Blanco (`danielblnc`)**, **Kien (`lmxxf`, `MIT`)**, **`mochizuki0323` (`MIT`)**, **WrongGPU (`MIT`)**, **AMD FidelityFX**, **Intel XeSS**, **RenoDX** et **Blinue / Magpie (`GPL-3.0`)**. Voir [`LICENSE`](../../LICENSE) et [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt).
+- Développé et maintenu par **3zwr1**, **GIGI756**, **Emion** et **Joo**, avec gratitude envers **OptiScaler (`GPL-3.0`)**, **Daniel Blanco (`danielblnc`)**, **Kien (`lmxxf`, `MIT`)**, **`mochizuki0323` (`MIT`)**, **WrongGPU (`MIT`)**, **AMD FidelityFX**, **Intel XeSS**, **RenoDX** et **Blinue / Magpie (`GPL-3.0`)**. Voir [`LICENSE`](../../LICENSE) et [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt).

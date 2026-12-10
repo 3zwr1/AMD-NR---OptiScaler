@@ -71,4 +71,4 @@
 ## Поддержка и благодарности
 
 - **Discord:** [https://discord.gg/AMDNR](https://discord.gg/AMDNR) · **FAQ:** [docs/FAQ.md](../FAQ.md) · **Сообщить об ошибке:** нажмите **COLLECT LOGS** в лаунчере и откройте [Bug Report](https://github.com/3zwr1/AMD-NR---OptiScaler/issues/new?template=bug_report.yml).
-- Разработка и поддержка: **3zwr1**, **GIGI756** и **Emion**. Благодарность проектам: **OptiScaler (`GPL-3.0`)**, **Daniel Blanco (`danielblnc`)**, **Kien (`lmxxf`, `MIT`)**, **`mochizuki0323` (`MIT`)**, **WrongGPU (`MIT`)**, **AMD FidelityFX**, **Intel XeSS**, **RenoDX** и **Blinue / Magpie (`GPL-3.0`)**. См. [`LICENSE`](../../LICENSE) и [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt).
+- Разработка и поддержка: **3zwr1**, **GIGI756**, **Emion** и **Joo**. Благодарность проектам: **OptiScaler (`GPL-3.0`)**, **Daniel Blanco (`danielblnc`)**, **Kien (`lmxxf`, `MIT`)**, **`mochizuki0323` (`MIT`)**, **WrongGPU (`MIT`)**, **AMD FidelityFX**, **Intel XeSS**, **RenoDX** и **Blinue / Magpie (`GPL-3.0`)**. См. [`LICENSE`](../../LICENSE) и [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt).

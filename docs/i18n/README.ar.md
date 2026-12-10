@@ -70,6 +70,6 @@
 
 ## الحقوق والشكر
 
-تطوير وصيانة **3zwr1** و **GIGI756** و **Emion**، وبالشكر لمشاريع المجتمع المفتوح: **OptiScaler (`GPL-3.0`)**، **Daniel Blanco (`danielblnc`)**، **Kien (`lmxxf`, `MIT`)**، **`mochizuki0323` (`MIT`)**، **WrongGPU (`MIT`)**، **RenoDX**، **AMD FidelityFX**، و **Intel XeSS**. راجع [`LICENSE`](../../LICENSE) و [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt).
+تطوير وصيانة **3zwr1** و **GIGI756** و **Emion** و **Joo**، وبالشكر لمشاريع المجتمع المفتوح: **OptiScaler (`GPL-3.0`)**، **Daniel Blanco (`danielblnc`)**، **Kien (`lmxxf`, `MIT`)**، **`mochizuki0323` (`MIT`)**، **WrongGPU (`MIT`)**، **RenoDX**، **AMD FidelityFX**، و **Intel XeSS**. راجع [`LICENSE`](../../LICENSE) و [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt).
 
 </div>

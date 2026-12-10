@@ -72,4 +72,4 @@
 
 - **Discord 社区：** [https://discord.gg/AMDNR](https://discord.gg/AMDNR) · **常见问题：** [docs/FAQ.md](../FAQ.md)
 - **反馈 Bug：** 在启动器点击 **COLLECT LOGS** 生成诊断 `.zip`，并提交至 [GitHub Issues](https://github.com/3zwr1/AMD-NR---OptiScaler/issues/new?template=bug_report.yml)。
-- 由 **3zwr1**、**GIGI756** 与 **Emion** 开发维护，感谢开源项目：**OptiScaler (`GPL-3.0`)**、**Daniel Blanco (`danielblnc`)**、**Kien (`lmxxf`, `MIT`)**、**`mochizuki0323` (`MIT`)**、**WrongGPU (`MIT`)**、**AMD FidelityFX**、**Intel XeSS**、**RenoDX** 与 **Blinue / Magpie (`GPL-3.0`)**。详见 [`LICENSE`](../../LICENSE) 与 [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt)。
+- 由 **3zwr1**、**GIGI756**、**Emion** 与 **Joo** 开发维护，感谢开源项目：**OptiScaler (`GPL-3.0`)**、**Daniel Blanco (`danielblnc`)**、**Kien (`lmxxf`, `MIT`)**、**`mochizuki0323` (`MIT`)**、**WrongGPU (`MIT`)**、**AMD FidelityFX**、**Intel XeSS**、**RenoDX** 与 **Blinue / Magpie (`GPL-3.0`)**。详见 [`LICENSE`](../../LICENSE) 与 [`Licenses/AMDNR_NOTICE.txt`](../../Licenses/AMDNR_NOTICE.txt)。

@@ -1,0 +1,69 @@
+diff --git a/hipbridge/hipbridge_load.c b/hipbridge/hipbridge_load.c
+index 1c491c2..ce0f681 100644
+--- a/hipbridge/hipbridge_load.c
++++ b/hipbridge/hipbridge_load.c
+@@ -4,6 +4,7 @@
+
+ #include <dirent.h>
+ #include <dlfcn.h>
++#include <errno.h>
+ #include <limits.h>
+ #include <stdarg.h>
+ #include <stdio.h>
+@@ -25,6 +26,7 @@ struct hip_search
+     char *err;
+     size_t errlen;
+     size_t used;
++    int found_library;
+     char last_error[PATH_MAX * 2];
+ };
+
+@@ -101,6 +103,21 @@ static void preload_deps(struct hip_search *s, const char *hip_path, void *deps[
+     have_sysdeps = fmt_path(sysdeps, "%s/rocm_sysdeps/lib", dir) && is_dir(sysdeps);
+     deps[0] = preload(s, dir, have_sysdeps, "libnuma.so.1");
+     deps[1] = preload(s, dir, have_sysdeps, "librocprofiler-register.so.0");
++    /* Arch links rocprofiler-register against fmt and glog (which needs gflags).
++     * Steam Linux Runtime may have none of them. Only retry for a host ROCm
++     * install, using Arch's unversioned links so upgrades need no ABI table. */
++    if (!deps[1] && fmt_path(sysdeps, "%s/librocprofiler-register.so.0", dir) && !access(sysdeps, R_OK) &&
++        fmt_path(sysdeps, "%s%s/usr/lib/libglog.so", s->root, HOST_PREFIX) && !access(sysdeps, R_OK))
++    {
++        void *fmt = preload(s, dir, have_sysdeps, "libfmt.so");
++        void *gflags = preload(s, dir, have_sysdeps, "libgflags.so");
++        void *glog = preload(s, dir, have_sysdeps, "libglog.so");
++        deps[1] = preload(s, dir, have_sysdeps, "librocprofiler-register.so.0");
++        /* On success the profiler keeps its own references. */
++        if (glog) dlclose(glog);
++        if (gflags) dlclose(gflags);
++        if (fmt) dlclose(fmt);
++    }
+     deps[2] = preload(s, dir, have_sysdeps, "libhsa-runtime64.so.1");
+     deps[3] = preload(s, dir, have_sysdeps, "libamd_comgr.so.3");
+     if (!deps[3]) deps[3] = preload(s, dir, have_sysdeps, "libamd_comgr.so.2");
+@@ -116,8 +133,12 @@ static void *open_hip(struct hip_search *s, const char *path)
+     if (!stat(path, &st))
+     {
+         if (!S_ISREG(st.st_mode)) return NULL;
++        s->found_library = 1;
+         preload_deps(s, path, deps);
+     }
++    /* A missing search path must not hide a dependency or ABI error from
++     * a library we actually found. Still try later installed libraries. */
++    else if (s->found_library) return NULL;
+
+     hip = open_library(s, path);
+     if (!hip)
+@@ -147,8 +168,13 @@ static void *try_location(struct hip_search *s, const char *root, const char *pr
+         slash = path[len - 1] != '/';
+         if (len + slash + sizeof HIP_LIB <= sizeof path)
+         {
++            char soname[PATH_MAX];
+             if (slash) path[len++] = '/';
+             memcpy(path + len, HIP_LIB, sizeof HIP_LIB);
++            /* Runtime-only packages can omit the development symlink. Keep
++             * explicit filenames and errors from an installed library intact. */
++            if (access(path, F_OK) && errno == ENOENT && fmt_path(soname, "%s.7", path) && !access(soname, F_OK))
++                return open_hip(s, soname);
+             return open_hip(s, path);
+         }
+     }

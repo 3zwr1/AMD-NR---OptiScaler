@@ -1,10 +1,10 @@
 <div dir="rtl" align="center">
 
-<img src="../media/amdnr-banner.jpg" alt="AMDNR — حزمة Neural Rendering لكروت AMD Radeon" width="100%" />
+<img src="../media/amdnr-banner.jpg" alt="AMDNR — Adaptive Motion & Depth Neural Renderer" width="100%" />
 
-# AMDNR — حزمة Neural Rendering لكروت AMD Radeon
+# AMDNR — Adaptive Motion & Depth Neural Renderer
 
-**حزمة مجانية ومفتوحة المصدر بالكامل لتشغيل Neural Rendering و FSR 4 و XeFG MFG (حتى 6×) و Ray Regeneration و Play Anywhere و Desktop NR و Video NR على كروت AMD Radeon.**
+**مشروع مجتمعي مستقل ومجاني بالكامل لـ Neural Rendering و FSR 4 و XeFG MFG (حتى 6×) و Ray Regeneration و Native Frame Warp و Play Anywhere و Desktop NR و Video NR — مبني على OptiScaler لكروت AMD Radeon (RDNA 2 / 3 / 3.5 / 4).**
 
 [![أحدث إصدار](https://img.shields.io/github/v/release/3zwr1/AMD-NR---OptiScaler?style=for-the-badge&color=E51D2E&label=Latest%20Release)](https://github.com/3zwr1/AMD-NR---OptiScaler/releases/latest)
 [![الدسكورد](https://img.shields.io/badge/Discord-انضم%20للمجتمع-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/AMDNR)
@@ -23,6 +23,14 @@
 > [!IMPORTANT]
 > **مشروع AMDNR مجاني 100% ومفتوح المصدر.** إذا طلب منك أي شخص فلوس مقابل AMDNR أو اللانشر فهو نصّاب!
 > ولا يحتوي المشروع أو يوزّع أبداً أي ملفات DLL أو أوزان (Weights) تابعة لـ NVIDIA.
+
+## إخلاء المسؤولية والعلامات التجارية (Independence & Trademark Disclaimer)
+
+يرمز اسم **AMDNR** إلى **Adaptive Motion & Depth Neural Renderer**، وهو **مشروع رسوميات مجتمعي مستقل** من تطوير **3zwr1** ومساهمي المجتمع.
+
+- **لا توجد أي علاقة رسمية:** مشروع **AMDNR** **غير تابع أو مدعوم أو معتمد أو مرتبط بأي شكل** بشركة **Advanced Micro Devices, Inc. (AMD)** أو **NVIDIA Corporation** أو **Intel Corporation**.
+- **تسمية مستقلة:** الحروف **AMDNR** هي اختصار لـ **Adaptive Motion & Depth Neural Renderer** وليست منتجاً رسمياً من شركة AMD.
+- **العلامات التجارية:** جميع أسماء المنتجات والمعماريات والعلامات التجارية المذكورة (*AMD*، *Radeon*، *RDNA*، *FidelityFX*، *FSR*، *NVIDIA*، *DLSS*، *Reflex*، *Intel*، *XeSS*، *XeFG*) مملوكة حصرياً لأصحابها وتُذكر فقط لوصف التوافق التقني.
 
 ---
 

@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/media/amdnr-banner.jpg" alt="AMDNR — Neural Rendering Suite for AMD Radeon" width="100%" />
+<img src="docs/media/amdnr-banner.jpg" alt="AMDNR — Adaptive Motion & Depth Neural Renderer" width="100%" />
 
-# AMDNR — Neural Rendering Suite for AMD Radeon
+# AMDNR — Adaptive Motion & Depth Neural Renderer
 
-**Free, open-source Neural Rendering, FSR 4, XeFG MFG (up to 6×), Ray Regeneration, Play Anywhere, Desktop NR & Video NR — built on OptiScaler for AMD Radeon GPUs.**
+**Independent, free, open-community Neural Rendering, FSR 4, XeFG MFG (up to 6×), Ray Regeneration, Native Frame Warp, Play Anywhere, Desktop NR & Video NR — built on OptiScaler for compatible GPUs (including AMD Radeon RDNA 2 / 3 / 3.5 / 4).**
 
 [![Latest Release](https://img.shields.io/github/v/release/3zwr1/AMD-NR---OptiScaler?style=for-the-badge&color=E51D2E&label=Latest%20Release)](https://github.com/3zwr1/AMD-NR---OptiScaler/releases/latest)
 [![Total Downloads](https://img.shields.io/github/downloads/3zwr1/AMD-NR---OptiScaler/total?style=for-the-badge&color=1F2937&label=Downloads)](https://github.com/3zwr1/AMD-NR---OptiScaler/releases)
@@ -25,6 +25,14 @@
 > [!IMPORTANT]
 > **AMDNR is 100% free and open source.** If anyone asks you to pay for AMDNR or a launcher build, you are being scammed.
 > AMDNR **never** ships or redistributes NVIDIA DLLs or neural model weights — runtimes only read files locally from your own machine.
+
+## Independence & Trademark Disclaimer
+
+**AMDNR** stands for **Adaptive Motion & Depth Neural Renderer** and is an **independent community graphics project** created by **3zwr1** and community contributors.
+
+- **No Affiliation:** AMDNR is **not affiliated with, partnered with, sponsored by, or endorsed by** Advanced Micro Devices, Inc. (**AMD**), **NVIDIA Corporation**, or **Intel Corporation**.
+- **Independent Naming:** The letters **AMDNR** stand strictly for **Adaptive Motion & Depth Neural Renderer** — not an official AMD product or brand.
+- **Trademarks:** All third-party names, architectures, and trademarks (including *AMD*, *Radeon*, *RDNA*, *FidelityFX*, *FSR*, *NVIDIA*, *DLSS*, *Reflex*, *Intel*, *XeSS*, and *XeFG*) belong exclusively to their respective owners and are referenced solely to describe technical hardware/API compatibility.
 
 ---
 
@@ -153,6 +161,6 @@ See [`LICENSE`](LICENSE) and [`Licenses/AMDNR_NOTICE.txt`](Licenses/AMDNR_NOTICE
 ---
 
 <div align="center">
-  <b>Made for the AMD Radeon community · 100% Free Forever</b><br/>
+  <b>AMDNR (Adaptive Motion & Depth Neural Renderer) · Independent Community Project · Not Affiliated with AMD, NVIDIA, or Intel</b><br/>
   <a href="https://discord.gg/AMDNR">Discord</a> · <a href="https://ko-fi.com/3zinr">Ko-fi</a> · <a href="https://github.com/3zwr1/AMD-NR---OptiScaler/releases/latest">Download Latest</a>
 </div>

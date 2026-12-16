@@ -1,0 +1,56 @@
+From 62c591bb635ee6c2f12ea542fb42c535be1dd977 Mon Sep 17 00:00:00 2001
+From: AllStars101-sudo <53670363+AllStars101-sudo@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:21:18 +1100
+Subject: [PATCH] vkd3d-shader/hlsl: Keep vectorized casts of different types
+ separate.
+
+A uint vector used for both a floating-point calculation and an
+integer texture address can be folded into one conversion. The
+integer consumer then uses the bits of the float as its coordinate.
+Require matching result base types before combining expressions.
+---
+ libs/vkd3d-shader/hlsl_codegen.c     |  3 ++-
+ tests/hlsl/cast-to-float.shader_test | 19 +++++++++++++++++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/libs/vkd3d-shader/hlsl_codegen.c b/libs/vkd3d-shader/hlsl_codegen.c
+index 68eb18bc..7e716bc7 100644
+--- a/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d-shader/hlsl_codegen.c
+@@ -4045,7 +4045,8 @@ static bool is_same_vectorizable_source(struct hlsl_ctx *ctx, struct hlsl_ir_nod
+
+ static bool is_same_vectorizable_expr(struct hlsl_ctx *ctx, struct hlsl_ir_expr *a, struct hlsl_ir_expr *b)
+ {
+-    if (a->op != b->op)
++    /* Casts can share an operand but require different conversions. */
++    if (a->op != b->op || a->node.data_type->e.numeric.type != b->node.data_type->e.numeric.type)
+         return false;
+
+     for (size_t j = 0; j < HLSL_MAX_OPERANDS; ++j)
+diff --git a/tests/hlsl/cast-to-float.shader_test b/tests/hlsl/cast-to-float.shader_test
+index c96d0bb3..b1a1b19a 100644
+--- a/tests/hlsl/cast-to-float.shader_test
++++ b/tests/hlsl/cast-to-float.shader_test
+@@ -34,3 +34,22 @@ float4 main() : sv_target
+ [test]
+ draw quad
+ probe (0, 0) rgba (0.5, 0.5, 0.5, 0.5)
++
++[require]
++shader model >= 4.0
++
++% The casts use the same input but produce different element types.
++[pixel-shader]
++uniform uint2 v;
++
++float4 main() : sv_target
++{
++    float2 f = float2(v);
++    int2 i = int2(v);
++    return float4(f, i + 1);
++}
++
++[test]
++write cbv-0 (0) u32(3, 5)
++draw quad
++probe (0, 0) f32(3, 5, 4, 6)

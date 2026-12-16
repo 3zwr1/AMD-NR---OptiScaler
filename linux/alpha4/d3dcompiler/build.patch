@@ -1,0 +1,13 @@
+--- a/d3dcompiler/build.sh
++++ b/d3dcompiler/build.sh
+@@ -25,6 +25,10 @@
+ PATCHES=(
+     "$PATCH_DIR/0001-vkd3d-shader-hlsl-Lower-built-in-expressions-after-i.patch"
+     "$PATCH_DIR/0002-vkd3d-shader-hlsl-Implement-RWByteAddressBuffer.Load.patch"
++    "$PATCH_DIR/0003-preserve-cast-types.patch"
++    "$PATCH_DIR/0004-promote-before-negation.patch"
++    "$PATCH_DIR/0005-relaxed-refactoring.patch"
++    "$PATCH_DIR/0006-sm5-double.patch"
+ )
+
+ die() {

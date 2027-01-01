@@ -1,0 +1,1174 @@
+From 903e0158725dcffaad127cb1d6da5b401a4aeb73 Mon Sep 17 00:00:00 2001
+From: AllStars101-sudo <53670363+AllStars101-sudo@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 01:27:00 +1100
+Subject: [PATCH] vkd3d-shader/hlsl: Emit SM5 double arithmetic and fused
+ multiply-add.
+
+Generate double conversions, comparisons, addition, multiplication and
+fma for local values. Split wide local vectors before vectorization and
+keep each pair of 32-bit lanes together through allocation and DXBC
+emission. Compare all 64 bits of double constants when combining nodes.
+Reject unsupported layouts and operations instead of losing precision.
+---
+ Makefile.am                              |   2 +
+ libs/vkd3d-shader/hlsl.y                 |  16 +
+ libs/vkd3d-shader/hlsl_codegen.c         | 516 ++++++++++++++++++++++-
+ libs/vkd3d-shader/ir.c                   |  24 +-
+ libs/vkd3d-shader/tpf.c                  |  87 +++-
+ tests/hlsl/arithmetic-double.shader_test | 201 +++++++++
+ tests/hlsl/fma.shader_test               |  69 +++
+ 7 files changed, 901 insertions(+), 14 deletions(-)
+ create mode 100644 tests/hlsl/arithmetic-double.shader_test
+ create mode 100644 tests/hlsl/fma.shader_test
+
+diff --git a/Makefile.am b/Makefile.am
+index 960f819b..4accc0e8 100644
+--- a/Makefile.am
++++ b/Makefile.am
+@@ -80,6 +80,7 @@ vkd3d_shader_tests = \
+ 	tests/hlsl/alpha-test.shader_test \
+ 	tests/hlsl/angle-unit.shader_test \
+ 	tests/hlsl/any.shader_test \
++	tests/hlsl/arithmetic-double.shader_test \
+ 	tests/hlsl/arithmetic-float-uniform.shader_test \
+ 	tests/hlsl/arithmetic-float.shader_test \
+ 	tests/hlsl/arithmetic-half.shader_test \
+@@ -168,6 +169,7 @@ vkd3d_shader_tests = \
+ 	tests/hlsl/ffp-point-size.shader_test \
+ 	tests/hlsl/float-comparison.shader_test \
+ 	tests/hlsl/floor.shader_test \
++	tests/hlsl/fma.shader_test \
+ 	tests/hlsl/fmod.shader_test \
+ 	tests/hlsl/fog.shader_test \
+ 	tests/hlsl/for.shader_test \
+diff --git a/libs/vkd3d-shader/hlsl.y b/libs/vkd3d-shader/hlsl.y
+index f0b553bf..a35ca5aa 100644
+--- a/libs/vkd3d-shader/hlsl.y
++++ b/libs/vkd3d-shader/hlsl.y
+@@ -4558,6 +4558,21 @@ static bool intrinsic_mad(struct hlsl_ctx *ctx,
+     return add_expr(ctx, params->instrs, HLSL_OP3_MAD, args, args[0]->data_type, loc);
+ }
+
++static bool intrinsic_fma(struct hlsl_ctx *ctx,
++        const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
++{
++    /* Double MAD emits DFMA. At least one argument must be double so
++     * the common type cannot resolve to a non-fused float operation. */
++    for (unsigned int i = 0; i < params->args_count; ++i)
++    {
++        if (params->args[i]->data_type->e.numeric.type == HLSL_TYPE_DOUBLE)
++            return intrinsic_mad(ctx, params, loc);
++    }
++
++    hlsl_error(ctx, loc, VKD3D_SHADER_ERROR_HLSL_INVALID_TYPE, "Expected a double argument to fma().");
++    return false;
++}
++
+ static bool intrinsic_max(struct hlsl_ctx *ctx,
+         const struct parse_initializer *params, const struct vkd3d_shader_location *loc)
+ {
+@@ -5856,6 +5871,7 @@ intrinsic_functions[] =
+     {"firstbithigh",                        1, true,  intrinsic_firstbithigh},
+     {"firstbitlow",                         1, true,  intrinsic_firstbitlow},
+     {"floor",                               1, true,  intrinsic_floor},
++    {"fma",                                 3, true,  intrinsic_fma},
+     {"fmod",                                2, true,  intrinsic_fmod},
+     {"frac",                                1, true,  intrinsic_frac},
+     {"frexp",                               2, true,  intrinsic_frexp},
+diff --git a/libs/vkd3d-shader/hlsl_codegen.c b/libs/vkd3d-shader/hlsl_codegen.c
+index 35963ba1..c7935ae5 100644
+--- a/libs/vkd3d-shader/hlsl_codegen.c
++++ b/libs/vkd3d-shader/hlsl_codegen.c
+@@ -4146,7 +4146,8 @@ static struct hlsl_ir_node *split_mixed_precision(struct hlsl_ctx *ctx,
+     unsigned int mask;
+
+     if (instr->type != HLSL_IR_EXPR || !instr->precise_mask || type->class != HLSL_CLASS_VECTOR
+-            || (type->e.numeric.type != HLSL_TYPE_FLOAT && type->e.numeric.type != HLSL_TYPE_HALF))
++            || (type->e.numeric.type != HLSL_TYPE_FLOAT && type->e.numeric.type != HLSL_TYPE_HALF
++            && !(type->e.numeric.type == HLSL_TYPE_DOUBLE && type->e.numeric.dimx == 2)))
+         return NULL;
+     expr = hlsl_ir_expr(instr);
+     if (expr->op != HLSL_OP3_MAD && expr->op != HLSL_OP2_ADD && expr->op != HLSL_OP2_MUL)
+@@ -4261,6 +4262,10 @@ static bool nodes_are_equivalent(struct hlsl_ctx *ctx,
+
+         if (!hlsl_types_are_equal(c1->data_type, c2->data_type))
+             return false;
++        /* The low word alone aliases e.g. 2.0 and 3.0. Compare the bits
++         * of the whole double, including the sign of zero. */
++        if (c1->data_type->e.numeric.type == HLSL_TYPE_DOUBLE)
++            return !memcmp(k1->value.u, k2->value.u, c1->data_type->e.numeric.dimx * sizeof(k1->value.u[0]));
+         for (unsigned int i = 0; i < c1->data_type->e.numeric.dimx; ++i)
+         {
+             if (k1->value.u[i].u != k2->value.u[i].u)
+@@ -4321,9 +4326,29 @@ static bool is_same_vectorizable_expr(struct hlsl_ctx *ctx, struct hlsl_ir_expr
+     return true;
+ }
+
++static unsigned int get_vectorizable_expr_max_component_count(const struct hlsl_ir_expr *expr)
++{
++    /* An SM5 register holds at most two doubles. */
++    if (expr->node.data_type->e.numeric.type == HLSL_TYPE_DOUBLE)
++        return 2;
++
++    for (size_t j = 0; j < HLSL_MAX_OPERANDS; ++j)
++    {
++        const struct hlsl_ir_node *operand = expr->operands[j].node;
++
++        if (operand && hlsl_is_numeric_type(operand->data_type)
++                && operand->data_type->e.numeric.type == HLSL_TYPE_DOUBLE)
++            return 2;
++    }
++
++    return 4;
++}
++
+ static void record_vectorizable_expr(struct hlsl_ctx *ctx, struct hlsl_block *block,
+         struct hlsl_ir_expr *expr, struct vectorize_exprs_state *state)
+ {
++    unsigned int max_components;
++
+     if (expr->node.data_type->class > HLSL_CLASS_VECTOR)
+         return;
+
+@@ -4332,6 +4357,7 @@ static void record_vectorizable_expr(struct hlsl_ctx *ctx, struct hlsl_block *bl
+             || expr->op == HLSL_OP2_DOT || expr->op == HLSL_OP3_DP2ADD)
+         return;
+
++    max_components = get_vectorizable_expr_max_component_count(expr);
+     for (size_t i = 0; i < state->count; ++i)
+     {
+         struct vectorizable_exprs_group *group = &state->groups[i];
+@@ -4342,7 +4368,7 @@ static void record_vectorizable_expr(struct hlsl_ctx *ctx, struct hlsl_block *bl
+          * blocks may mean that one expression or the other is not always
+          * executed. */
+
+-        if (expr->node.data_type->e.numeric.dimx + group->component_count <= 4
++        if (expr->node.data_type->e.numeric.dimx + group->component_count <= max_components
+                 && group->block == block
+                 && is_same_vectorizable_expr(ctx, expr, other))
+         {
+@@ -7833,6 +7859,329 @@ static void run_dead_code_elimination_passes(struct hlsl_ctx *ctx, struct hlsl_b
+     while (progress);
+ };
+
++/* SM5 registers hold at most two doubles, and the backends only handle
++ * double values of up to two components. Split local double3 and double4
++ * values into scalars, so that the vectorizer can regroup them into pairs.
++ *
++ * Simple local double3 and double4 variables are split into one scalar
++ * variable per component. Element-wise expressions, swizzles and constants
++ * with such a type are replaced by their components. Values that cannot be
++ * split, e.g. resource loads or variables accessed through non-constant
++ * indices, are left alone, and are rejected later. */
++static bool type_is_wide_double(const struct hlsl_type *type)
++{
++    return type && type->class == HLSL_CLASS_VECTOR
++            && type->e.numeric.type == HLSL_TYPE_DOUBLE && type->e.numeric.dimx > 2;
++}
++
++struct wide_double_var
++{
++    struct hlsl_ir_var *var;
++    struct hlsl_ir_var *components[4];
++    bool splittable;
++};
++
++struct split_wide_doubles_state
++{
++    struct hlsl_ir_node *(*components)[4];
++    struct wide_double_var *vars;
++    size_t var_count, var_capacity;
++};
++
++static struct wide_double_var *wide_double_var_get(struct split_wide_doubles_state *state,
++        const struct hlsl_ir_var *var)
++{
++    for (size_t i = 0; i < state->var_count; ++i)
++    {
++        if (state->vars[i].var == var)
++            return &state->vars[i];
++    }
++    return NULL;
++}
++
++static void wide_double_var_record_deref(struct hlsl_ctx *ctx,
++        struct split_wide_doubles_state *state, const struct hlsl_deref *deref)
++{
++    struct hlsl_ir_var *var = deref->var;
++    struct wide_double_var *entry;
++    const struct hlsl_ir_node *idx;
++
++    if (!var || !type_is_wide_double(var->data_type))
++        return;
++
++    if (!(entry = wide_double_var_get(state, var)))
++    {
++        if (!hlsl_array_reserve(ctx, (void **)&state->vars, &state->var_capacity,
++                state->var_count + 1, sizeof(*state->vars)))
++            return;
++        entry = &state->vars[state->var_count++];
++        memset(entry, 0, sizeof(*entry));
++        entry->var = var;
++        entry->splittable = !var->is_uniform && !var->is_input_semantic
++                && !var->is_output_semantic && !var->is_tgsm;
++    }
++
++    if (deref->path_len == 0)
++        return;
++    idx = deref->path[0].node;
++    if (deref->path_len > 1 || idx->type != HLSL_IR_CONSTANT
++            || hlsl_ir_constant(idx)->value.u[0].u >= var->data_type->e.numeric.dimx)
++        entry->splittable = false;
++}
++
++static bool find_wide_double_vars(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
++{
++    struct split_wide_doubles_state *state = context;
++
++    if (instr->type == HLSL_IR_LOAD)
++        wide_double_var_record_deref(ctx, state, &hlsl_ir_load(instr)->src);
++    else if (instr->type == HLSL_IR_STORE)
++        wide_double_var_record_deref(ctx, state, &hlsl_ir_store(instr)->lhs);
++    return type_is_wide_double(instr->data_type);
++}
++
++static struct hlsl_ir_var *wide_double_var_get_component(struct hlsl_ctx *ctx,
++        struct wide_double_var *entry, unsigned int i)
++{
++    if (!entry->components[i])
++        entry->components[i] = hlsl_new_synthetic_var(ctx, entry->var->name,
++                hlsl_get_scalar_type(ctx, HLSL_TYPE_DOUBLE), &entry->var->loc);
++    return entry->components[i];
++}
++
++static struct hlsl_ir_node *wide_double_get_component(struct hlsl_ctx *ctx,
++        struct split_wide_doubles_state *state, struct hlsl_block *block,
++        struct hlsl_ir_node *node, unsigned int i, const struct vkd3d_shader_location *loc)
++{
++    uint32_t swizzle = 0;
++
++    if (type_is_wide_double(node->data_type) && state->components[node->index][i])
++        return state->components[node->index][i];
++
++    if (node->data_type->class == HLSL_CLASS_SCALAR)
++        return node;
++    if (node->data_type->e.numeric.dimx == 1)
++        i = 0;
++    /* If this is an unsplit double3 or double4 value, it is rejected later. */
++    hlsl_swizzle_set_component(&swizzle, 0, i);
++    return hlsl_block_add_swizzle(ctx, block, swizzle, 1, node, loc);
++}
++
++/* Build a vector of a type supported by the backends from its components. */
++static struct hlsl_ir_node *build_vector_from_components(struct hlsl_ctx *ctx, struct hlsl_block *block,
++        struct hlsl_type *type, struct hlsl_ir_node **components, const struct vkd3d_shader_location *loc)
++{
++    struct hlsl_deref deref;
++    struct hlsl_ir_var *var;
++
++    if (type->class == HLSL_CLASS_SCALAR)
++        return components[0];
++
++    if (!(var = hlsl_new_synthetic_var(ctx, "split", type, loc)))
++        return NULL;
++    hlsl_deref_init_simple(&deref, var);
++    for (unsigned int i = 0; i < type->e.numeric.dimx; ++i)
++        hlsl_block_add_store_component(ctx, block, &deref, i, components[i]);
++    return hlsl_block_add_simple_load(ctx, block, var, loc);
++}
++
++static bool expr_is_splittable_wide_double(const struct hlsl_ir_expr *expr)
++{
++    const struct hlsl_type *type = expr->node.data_type;
++    bool wide = type_is_wide_double(type);
++
++    if (type->class > HLSL_CLASS_VECTOR)
++        return false;
++
++    for (unsigned int i = 0; i < HLSL_MAX_OPERANDS; ++i)
++    {
++        const struct hlsl_ir_node *operand = expr->operands[i].node;
++
++        if (!operand)
++            continue;
++        if (operand->data_type->class > HLSL_CLASS_VECTOR)
++            return false;
++        /* Only element-wise expressions can be split. */
++        if (operand->data_type->e.numeric.dimx != type->e.numeric.dimx
++                && operand->data_type->e.numeric.dimx != 1)
++            return false;
++        wide |= type_is_wide_double(operand->data_type);
++    }
++
++    return wide;
++}
++
++static bool split_wide_doubles_instr(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr, void *context)
++{
++    struct split_wide_doubles_state *state = context;
++    struct hlsl_ir_node *components[4], *replacement = NULL;
++    struct hlsl_type *type = instr->data_type;
++    struct wide_double_var *var_entry;
++    struct hlsl_block block;
++    unsigned int i;
++
++    hlsl_block_init(&block);
++
++    switch (instr->type)
++    {
++        case HLSL_IR_CONSTANT:
++        {
++            struct hlsl_ir_constant *constant = hlsl_ir_constant(instr);
++            struct hlsl_constant_value value = {0};
++
++            if (!type_is_wide_double(type))
++                return false;
++            for (i = 0; i < type->e.numeric.dimx; ++i)
++            {
++                value.u[0] = constant->value.u[i];
++                components[i] = hlsl_block_add_constant(ctx, &block,
++                        hlsl_get_scalar_type(ctx, HLSL_TYPE_DOUBLE), &value, &instr->loc);
++            }
++            break;
++        }
++
++        case HLSL_IR_LOAD:
++        {
++            struct hlsl_ir_load *load = hlsl_ir_load(instr);
++            struct hlsl_ir_var *component;
++
++            if (!(var_entry = wide_double_var_get(state, load->src.var)) || !var_entry->splittable)
++                return false;
++
++            if (load->src.path_len)
++            {
++                i = hlsl_ir_constant(load->src.path[0].node)->value.u[0].u;
++                if (!(component = wide_double_var_get_component(ctx, var_entry, i)))
++                    goto fail;
++                replacement = hlsl_block_add_simple_load(ctx, &block, component, &instr->loc);
++                break;
++            }
++
++            for (i = 0; i < type->e.numeric.dimx; ++i)
++            {
++                if (!(component = wide_double_var_get_component(ctx, var_entry, i)))
++                    goto fail;
++                components[i] = hlsl_block_add_simple_load(ctx, &block, component, &instr->loc);
++            }
++            break;
++        }
++
++        case HLSL_IR_STORE:
++        {
++            struct hlsl_ir_store *store = hlsl_ir_store(instr);
++            struct hlsl_ir_node *rhs = store->rhs.node;
++            struct hlsl_ir_var *component;
++            unsigned int k = 0;
++
++            if (!(var_entry = wide_double_var_get(state, store->lhs.var)) || !var_entry->splittable)
++                return false;
++
++            if (store->lhs.path_len)
++            {
++                i = hlsl_ir_constant(store->lhs.path[0].node)->value.u[0].u;
++                if (!(component = wide_double_var_get_component(ctx, var_entry, i)))
++                    goto fail;
++                hlsl_block_add_simple_store(ctx, &block, component,
++                        wide_double_get_component(ctx, state, &block, rhs, 0, &instr->loc));
++            }
++            else
++            {
++                for (i = 0; i < store->lhs.var->data_type->e.numeric.dimx; ++i)
++                {
++                    if (!(store->writemask & (1u << i)))
++                        continue;
++                    if (!(component = wide_double_var_get_component(ctx, var_entry, i)))
++                        goto fail;
++                    hlsl_block_add_simple_store(ctx, &block, component,
++                            wide_double_get_component(ctx, state, &block, rhs, k++, &instr->loc));
++                }
++            }
++
++            list_move_before(&instr->entry, &block.instrs);
++            list_remove(&instr->entry);
++            hlsl_free_instr(instr);
++            return true;
++        }
++
++        case HLSL_IR_SWIZZLE:
++        {
++            struct hlsl_ir_swizzle *swizzle = hlsl_ir_swizzle(instr);
++            struct hlsl_ir_node *val = swizzle->val.node;
++
++            if (val->data_type->class > HLSL_CLASS_VECTOR
++                    || (!type_is_wide_double(type) && !type_is_wide_double(val->data_type)))
++                return false;
++
++            for (i = 0; i < type->e.numeric.dimx; ++i)
++                components[i] = wide_double_get_component(ctx, state, &block, val,
++                        hlsl_swizzle_get_component(swizzle->u.vector, i), &instr->loc);
++            break;
++        }
++
++        case HLSL_IR_EXPR:
++        {
++            struct hlsl_ir_expr *expr = hlsl_ir_expr(instr);
++            struct hlsl_ir_node *operands[HLSL_MAX_OPERANDS];
++            unsigned int j;
++
++            if (!expr_is_splittable_wide_double(expr))
++                return false;
++
++            for (i = 0; i < type->e.numeric.dimx; ++i)
++            {
++                memset(operands, 0, sizeof(operands));
++                for (j = 0; j < HLSL_MAX_OPERANDS; ++j)
++                {
++                    if (expr->operands[j].node)
++                        operands[j] = wide_double_get_component(ctx, state, &block,
++                                expr->operands[j].node, i, &instr->loc);
++                }
++                components[i] = hlsl_block_add_expr(ctx, &block, expr->op, operands,
++                        hlsl_get_scalar_type(ctx, type->e.numeric.type), &instr->loc);
++                components[i]->precise_mask = (instr->precise_mask >> i) & 1;
++            }
++            break;
++        }
++
++        default:
++            return false;
++    }
++
++    if (!replacement && !type_is_wide_double(type)
++            && !(replacement = build_vector_from_components(ctx, &block, type, components, &instr->loc)))
++        goto fail;
++
++    list_move_before(&instr->entry, &block.instrs);
++    if (replacement)
++        hlsl_replace_node(instr, replacement);
++    else
++        /* The original instruction is left to dead code elimination. */
++        memcpy(state->components[instr->index], components, type->e.numeric.dimx * sizeof(*components));
++    return true;
++
++fail:
++    hlsl_block_cleanup(&block);
++    return false;
++}
++
++static void split_wide_doubles(struct hlsl_ctx *ctx, struct hlsl_block *body)
++{
++    struct split_wide_doubles_state state = {0};
++
++    /* Only index and revisit shaders with live wide values. Original nodes
++     * retain their index throughout the pass, including across branches. */
++    if (hlsl_transform_ir(ctx, find_wide_double_vars, body, &state) || state.var_count)
++    {
++        if ((state.components = hlsl_calloc(ctx, index_instructions(body, 1), sizeof(*state.components))))
++        {
++            if (hlsl_transform_ir(ctx, split_wide_doubles_instr, body, &state))
++                run_dead_code_elimination_passes(ctx, body);
++            vkd3d_free(state.components);
++        }
++    }
++    vkd3d_free(state.vars);
++}
++
+ static void mark_vars_usage(struct hlsl_ctx *ctx)
+ {
+     struct hlsl_scope *scope;
+@@ -10784,6 +11133,25 @@ static void vsir_src_from_hlsl_constant_value(struct vsir_src_operand *src,
+ {
+     unsigned int i, j;
+
++    if (type == VSIR_DATA_F64)
++    {
++        /* 64-bit immediates hold two doubles. The map writemask gives the
++         * swizzle positions read by the instruction. */
++        vsir_src_operand_init(src, VSIR_REGISTER_IMMCONST64, type, 0);
++        src->reg.dimension = VSIR_DIMENSION_VEC4;
++        src->swizzle = VKD3D_SHADER_SWIZZLE(X, Y, X, X);
++        for (i = 0, j = 0; i < VKD3D_DVEC2_SIZE; ++i)
++        {
++            if (width == 1)
++                src->reg.u.immconst_f64[i] = value->u[0].d;
++            else if ((map_writemask & (1u << i)) && (j < width))
++                src->reg.u.immconst_f64[i] = value->u[j++].d;
++            else
++                src->reg.u.immconst_f64[i] = 0.0;
++        }
++        return;
++    }
++
+     vsir_src_operand_init(src, VSIR_REGISTER_IMMCONST, type, 0);
+     if (width == 1)
+     {
+@@ -11163,9 +11531,10 @@ static void generate_vsir_instr_expr_single_instr_op(struct hlsl_ctx *ctx, struc
+     vsir_dst_from_hlsl_node(dst, ctx, instr);
+     dst->modifiers = dst_mod;
+
+-    /* The global flag alone does not prevent contraction on all backends. */
+-    if (hlsl_version_ge(ctx, 5, 0) && (instr->precise_mask || ctx->compile_info.enforce_ieee_754_fp)
+-            && data_type_is_floating_point(dst->reg.data_type))
++    /* The global flag alone does not prevent contraction on all backends.
++     * An explicit double FMA must stay fused even in relaxed code. */
++    if (hlsl_version_ge(ctx, 5, 0) && data_type_is_floating_point(dst->reg.data_type)
++            && (instr->precise_mask || opcode == VSIR_OP_DFMA || ctx->compile_info.enforce_ieee_754_fp))
+         ins->flags |= VKD3DSI_PRECISE_XYZW;
+
+     for (i = 0; i < src_count; ++i)
+@@ -12825,6 +13194,134 @@ static void sm4_generate_vsir_cast_from_bool(struct hlsl_ctx *ctx, struct vsir_p
+     vsir_src_from_hlsl_constant_value(&ins->src[1], ctx, &value, VSIR_DATA_U32, 1, 0);
+ }
+
++/* SM5 doubles are supported as scalars and 2-component vectors only; local
++ * double3 and double4 values are split by split_wide_doubles(). Each
++ * one is held in a single register, and HLSL register writemasks and swizzles
++ * of double values count 64-bit components, which is the vsir convention for
++ * F64 operands. The tpf writer converts them back to 32-bit components. */
++static bool sm4_type_is_double(const struct hlsl_type *type)
++{
++    return type && hlsl_is_numeric_type(type) && type->e.numeric.type == HLSL_TYPE_DOUBLE;
++}
++
++static bool sm4_type_contains_double(const struct hlsl_type *type)
++{
++    if (type->class == HLSL_CLASS_ARRAY)
++        return sm4_type_contains_double(type->e.array.type);
++    if (type->class == HLSL_CLASS_CONSTANT_BUFFER)
++        return sm4_type_contains_double(type->e.resource.format);
++    if (type->class == HLSL_CLASS_STRUCT)
++    {
++        for (unsigned int i = 0; i < type->e.record.field_count; ++i)
++        {
++            if (sm4_type_contains_double(type->e.record.fields[i].type))
++                return true;
++        }
++    }
++    return sm4_type_is_double(type);
++}
++
++/* Constant buffer and resource layouts still assume 32-bit components. */
++static bool sm4_check_double_usage(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr)
++{
++    const struct hlsl_ir_var *var = NULL;
++
++    if (sm4_type_is_double(instr->data_type))
++    {
++        if (hlsl_version_lt(ctx, 5, 0) || instr->data_type->e.numeric.dimx > 2)
++        {
++            hlsl_fixme(ctx, &instr->loc, "Expected a scalar or two-component SM5 double.");
++            return false;
++        }
++        if (instr->type == HLSL_IR_RESOURCE_LOAD || instr->type == HLSL_IR_INTERLOCKED)
++        {
++            hlsl_fixme(ctx, &instr->loc, "SM5 double resource access.");
++            return false;
++        }
++    }
++
++    if (instr->type == HLSL_IR_RESOURCE_STORE && hlsl_ir_resource_store(instr)->value.node
++            && sm4_type_is_double(hlsl_ir_resource_store(instr)->value.node->data_type))
++    {
++        hlsl_fixme(ctx, &instr->loc, "SM5 double resource store.");
++        return false;
++    }
++
++    if (instr->type == HLSL_IR_LOAD)
++        var = hlsl_ir_load(instr)->src.var;
++    else if (instr->type == HLSL_IR_STORE)
++        var = hlsl_ir_store(instr)->lhs.var;
++    if (var && sm4_type_contains_double(var->data_type)
++            && (var->is_uniform || var->is_input_semantic || var->is_output_semantic || var->is_tgsm
++            || var->indexable || var->data_type->class > HLSL_CLASS_VECTOR || var->data_type->e.numeric.dimx > 2))
++    {
++        hlsl_fixme(ctx, &instr->loc, "SM5 double variable \"%s\" other than a local double or double2.", var->name);
++        return false;
++    }
++    return true;
++}
++
++static bool sm4_generate_vsir_double_expr(struct hlsl_ctx *ctx,
++        struct vsir_program *program, struct hlsl_ir_expr *expr)
++{
++    enum hlsl_base_type dst = expr->node.data_type->e.numeric.type;
++    enum hlsl_base_type src = expr->operands[0].node->data_type->e.numeric.type;
++    enum vsir_opcode opcode = VSIR_OP_INVALID;
++    uint32_t modifier = 0;
++
++    switch (expr->op)
++    {
++        case HLSL_OP1_CAST:
++            switch (dst == HLSL_TYPE_DOUBLE ? src : dst)
++            {
++                case HLSL_TYPE_HALF:
++                case HLSL_TYPE_FLOAT:
++                    opcode = dst == HLSL_TYPE_DOUBLE ? VSIR_OP_FTOD : VSIR_OP_DTOF;
++                    break;
++                case HLSL_TYPE_INT:
++                    opcode = dst == HLSL_TYPE_DOUBLE ? VSIR_OP_ITOD : VSIR_OP_DTOI;
++                    break;
++                case HLSL_TYPE_MIN16UINT:
++                case HLSL_TYPE_UINT:
++                    opcode = dst == HLSL_TYPE_DOUBLE ? VSIR_OP_UTOD : VSIR_OP_DTOU;
++                    break;
++                case HLSL_TYPE_DOUBLE:
++                    opcode = VSIR_OP_DMOV;
++                    break;
++                case HLSL_TYPE_BOOL:
++                    break;
++            }
++            break;
++        case HLSL_OP1_NEG:
++            modifier = VKD3DSPSM_NEG;
++            opcode = VSIR_OP_DMOV;
++            break;
++        case HLSL_OP2_ADD:     opcode = VSIR_OP_DADD;  break;
++        case HLSL_OP2_MUL:     opcode = VSIR_OP_DMUL;  break;
++        case HLSL_OP2_EQUAL:   opcode = VSIR_OP_DEQO;  break;
++        case HLSL_OP2_NEQUAL:  opcode = VSIR_OP_DNE;   break;
++        case HLSL_OP2_LESS:    opcode = VSIR_OP_DLT;   break;
++        case HLSL_OP2_GEQUAL:  opcode = VSIR_OP_DGEO;  break;
++        case HLSL_OP3_MAD:     opcode = VSIR_OP_DFMA;  break;
++        case HLSL_OP3_TERNARY: opcode = VSIR_OP_DMOVC; break;
++        default:
++            break;
++    }
++
++    if (opcode == VSIR_OP_INVALID)
++    {
++        hlsl_fixme(ctx, &expr->node.loc, "SM5 double \"%s\" expression.", debug_hlsl_expr_op(expr->op));
++        return false;
++    }
++
++    program->global_flags |= VKD3DSGF_ENABLE_DOUBLE_PRECISION_FLOAT_OPS;
++    if (opcode == VSIR_OP_DFMA || opcode == VSIR_OP_ITOD || opcode == VSIR_OP_UTOD
++            || opcode == VSIR_OP_DTOI || opcode == VSIR_OP_DTOU)
++        program->global_flags |= VKD3DSGF_ENABLE_11_1_DOUBLE_EXTENSIONS;
++    generate_vsir_instr_expr_single_instr_op(ctx, program, expr, opcode, modifier, 0, true);
++    return true;
++}
++
+ static bool sm4_generate_vsir_instr_expr_cast(struct hlsl_ctx *ctx,
+         struct vsir_program *program, struct hlsl_ir_expr *expr)
+ {
+@@ -12997,6 +13494,9 @@ static bool sm4_generate_vsir_instr_expr(struct hlsl_ctx *ctx,
+     if (expr->operands[0].node)
+         src_type = expr->operands[0].node->data_type;
+
++    if (sm4_type_is_double(src_type) || sm4_type_is_double(dst_type))
++        return sm4_generate_vsir_double_expr(ctx, program, expr);
++
+     switch (expr->op)
+     {
+         case HLSL_OP0_RASTERIZER_SAMPLE_COUNT:
+@@ -14325,6 +14825,9 @@ static void sm4_generate_vsir_block(struct hlsl_ctx *ctx, struct hlsl_block *blo
+             }
+         }
+
++        if (!sm4_check_double_usage(ctx, instr))
++            return;
++
+         switch (instr->type)
+         {
+             case HLSL_IR_CALL:
+@@ -17282,6 +17785,9 @@ static void process_entry_function(struct hlsl_ctx *ctx, struct vsir_program *pr
+     if (ctx->has_precise && hlsl_version_ge(ctx, 5, 0) && !ctx->compile_info.enforce_ieee_754_fp)
+         propagate_precise(ctx, body);
+
++    if (hlsl_version_ge(ctx, 5, 0))
++        split_wide_doubles(ctx, body);
++
+     if (hlsl_version_lt(ctx, 4, 0))
+         hlsl_transform_ir(ctx, lower_separate_samples, body, NULL);
+
+diff --git a/libs/vkd3d-shader/ir.c b/libs/vkd3d-shader/ir.c
+index 6932ed9e..b6b7e678 100644
+--- a/libs/vkd3d-shader/ir.c
++++ b/libs/vkd3d-shader/ir.c
+@@ -10803,6 +10803,16 @@ static void liveness_track_dst(struct liveness_tracker *tracker, struct vsir_dst
+         reg->first_write = index;
+     reg->last_access = index;
+     reg->written = true;
++
++    if (data_type_is_64_bit(dst->reg.data_type))
++    {
++        /* 64-bit write masks and swizzles cannot be remapped to arbitrary
++         * 32-bit components, so keep 64-bit values where they were put,
++         * reserving both halves of each component. */
++        reg->mask |= vsir_write_mask_32_from_64(dst->write_mask);
++        reg->fixed_mask = true;
++        return;
++    }
+     reg->mask |= dst->write_mask;
+
+     switch (opcode)
+@@ -10821,6 +10831,15 @@ static void liveness_track_dst(struct liveness_tracker *tracker, struct vsir_dst
+             /* All of these instructions have fixed destinations—they can
+              * in some cases be masked, but the destination cannot be
+              * reallocated to a different set of components. */
++        case VSIR_OP_DEQO:
++        case VSIR_OP_DGEO:
++        case VSIR_OP_DLT:
++        case VSIR_OP_DNE:
++        case VSIR_OP_DTOF:
++        case VSIR_OP_DTOI:
++        case VSIR_OP_DTOU:
++            /* The 64-bit source swizzle cannot be remapped to match a
++             * different destination mask. */
+         case VSIR_OP_IMUL:
+         case VSIR_OP_SWAPC:
+         case VSIR_OP_UDIV:
+@@ -11095,7 +11114,10 @@ static void temp_allocator_set_dst(struct temp_allocator *allocator,
+
+     if (reg->fixed_mask)
+     {
+-        VKD3D_ASSERT((reg->allocated_mask & dst->write_mask) == dst->write_mask);
++        uint32_t mask32 = data_type_is_64_bit(dst->reg.data_type)
++                ? vsir_write_mask_32_from_64(dst->write_mask) : dst->write_mask;
++
++        VKD3D_ASSERT((reg->allocated_mask & mask32) == mask32);
+         return;
+     }
+
+diff --git a/libs/vkd3d-shader/tpf.c b/libs/vkd3d-shader/tpf.c
+index c0ee5ad2..b240b1cb 100644
+--- a/libs/vkd3d-shader/tpf.c
++++ b/libs/vkd3d-shader/tpf.c
+@@ -3752,15 +3752,13 @@ static void sm4_write_src_register(struct tpf_compiler *tpf, const struct vsir_s
+     for (j = 0; j < src->reg.idx_count; ++j)
+         sm4_write_register_index(tpf, &src->reg, j);
+
+-    if (src->reg.type == VSIR_REGISTER_IMMCONST)
++    if (vsir_operand_is_constant(&src->reg))
+     {
+-        put_u32(buffer, src->reg.u.immconst_u32[0]);
+-        if (src->reg.dimension == VSIR_DIMENSION_VEC4)
+-        {
+-            put_u32(buffer, src->reg.u.immconst_u32[1]);
+-            put_u32(buffer, src->reg.u.immconst_u32[2]);
+-            put_u32(buffer, src->reg.u.immconst_u32[3]);
+-        }
++        unsigned int count = src->reg.dimension == VSIR_DIMENSION_VEC4 ? 4
++                : src->reg.type == VSIR_REGISTER_IMMCONST64 ? 2 : 1;
++
++        for (j = 0; j < count; ++j)
++            put_u32(buffer, src->reg.u.immconst_u32[j]);
+     }
+ }
+
+@@ -4268,6 +4266,57 @@ static void rewrite_descriptor_register(const struct tpf_compiler *tpf, struct v
+     }
+ }
+
++/* VSIR addresses doubles as individual components, DXBC as pairs of
++ * 32-bit lanes. Conversions and comparisons use .x or .xy on the 32-bit
++ * side. The register allocator preserves these masks. */
++static bool tpf_convert_double_operands(struct tpf_compiler *tpf, struct sm4_instruction *instr)
++{
++    struct vsir_dst_operand *dst = &instr->dsts[0];
++    uint32_t mask;
++
++    if (!instr->dst_count || !instr->src_count || (dst->reg.data_type != VSIR_DATA_F64
++            && instr->srcs[0].reg.data_type != VSIR_DATA_F64))
++        return true;
++
++    mask = dst->write_mask;
++    if (!mask || mask > (VKD3DSP_WRITEMASK_0 | VKD3DSP_WRITEMASK_1)
++            || (mask == VKD3DSP_WRITEMASK_1 && (dst->reg.data_type != VSIR_DATA_F64
++            || instr->srcs[0].reg.data_type != VSIR_DATA_F64)))
++    {
++        tpf_compiler_error(tpf, VKD3D_SHADER_ERROR_TPF_NOT_IMPLEMENTED,
++                "Unhandled double destination mask %#x for opcode %#x.", mask, instr->opcode);
++        return false;
++    }
++
++    if (dst->reg.data_type == VSIR_DATA_F64)
++    {
++        dst->write_mask = vsir_write_mask_32_from_64(mask);
++        /* MOV is read as a 32-bit operation, even for double immediates. */
++        if (instr->opcode == VKD3D_SM4_OP_MOV)
++            instr->opcode = VKD3D_SM5_OP_DMOV;
++    }
++
++    for (unsigned int i = 0; i < instr->src_count; ++i)
++    {
++        struct vsir_src_operand *src = &instr->srcs[i];
++        unsigned int x, y;
++
++        if (src->reg.data_type != VSIR_DATA_F64 || vsir_operand_is_constant(&src->reg))
++            continue;
++
++        x = mask & VKD3DSP_WRITEMASK_0 ? vsir_swizzle_get_component(src->swizzle, 0) : 0;
++        y = mask & VKD3DSP_WRITEMASK_1 ? vsir_swizzle_get_component(src->swizzle, 1) : 0;
++        if (x >= VKD3D_DVEC2_SIZE || y >= VKD3D_DVEC2_SIZE)
++        {
++            tpf_compiler_error(tpf, VKD3D_SHADER_ERROR_TPF_INTERNAL,
++                    "Invalid double swizzle %#x.", src->swizzle);
++            return false;
++        }
++        src->swizzle = vsir_swizzle_32_from_64(vkd3d_shader_create_swizzle(x, y, 0, 0));
++    }
++    return true;
++}
++
+ static void tpf_simple_instruction(struct tpf_compiler *tpf, const struct vsir_instruction *ins)
+ {
+     struct sm4_instruction_modifier *modifier;
+@@ -4323,6 +4372,9 @@ static void tpf_simple_instruction(struct tpf_compiler *tpf, const struct vsir_i
+         rewrite_descriptor_register(tpf, &instr.srcs[i].reg);
+     }
+
++    if (!tpf_convert_double_operands(tpf, &instr))
++        return;
++
+     /* The final register mask is only known after allocation. */
+     if (instr.dst_count == 1 && (ins->flags & VKD3DSI_PRECISE_XYZW))
+         instr.extra_bits &= ~VKD3D_SM5_PRECISE_MASK | (instr.dsts[0].write_mask << VKD3D_SM5_PRECISE_SHIFT);
+@@ -4454,10 +4506,19 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vsir_i
+         case VSIR_OP_COUNTBITS:
+         case VSIR_OP_CUT:
+         case VSIR_OP_CUT_STREAM:
++        case VSIR_OP_DADD:
+         case VSIR_OP_DCL_STREAM:
+         case VSIR_OP_DEFAULT:
++        case VSIR_OP_DEQO:
++        case VSIR_OP_DFMA:
++        case VSIR_OP_DGEO:
+         case VSIR_OP_DISCARD:
+         case VSIR_OP_DIV:
++        case VSIR_OP_DLT:
++        case VSIR_OP_DMOV:
++        case VSIR_OP_DMOVC:
++        case VSIR_OP_DMUL:
++        case VSIR_OP_DNE:
+         case VSIR_OP_DP2:
+         case VSIR_OP_DP3:
+         case VSIR_OP_DP4:
+@@ -4467,6 +4528,9 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vsir_i
+         case VSIR_OP_DSY:
+         case VSIR_OP_DSY_COARSE:
+         case VSIR_OP_DSY_FINE:
++        case VSIR_OP_DTOF:
++        case VSIR_OP_DTOI:
++        case VSIR_OP_DTOU:
+         case VSIR_OP_ELSE:
+         case VSIR_OP_EMIT:
+         case VSIR_OP_EMIT_STREAM:
+@@ -4481,6 +4545,7 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vsir_i
+         case VSIR_OP_FIRSTBIT_LO:
+         case VSIR_OP_FIRSTBIT_SHI:
+         case VSIR_OP_FRC:
++        case VSIR_OP_FTOD:
+         case VSIR_OP_FTOI:
+         case VSIR_OP_FTOU:
+         case VSIR_OP_GATHER4:
+@@ -4514,6 +4579,7 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vsir_i
+         case VSIR_OP_INEG:
+         case VSIR_OP_ISHL:
+         case VSIR_OP_ISHR:
++        case VSIR_OP_ITOD:
+         case VSIR_OP_ITOF:
+         case VSIR_OP_LD:
+         case VSIR_OP_LD2DMS:
+@@ -4559,6 +4625,7 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vsir_i
+         case VSIR_OP_UMAX:
+         case VSIR_OP_UMIN:
+         case VSIR_OP_USHR:
++        case VSIR_OP_UTOD:
+         case VSIR_OP_UTOF:
+         case VSIR_OP_XOR:
+             tpf_simple_instruction(tpf, ins);
+@@ -4659,6 +4726,10 @@ static void tpf_write_sfi0(struct tpf_compiler *tpf)
+     if (tpf->program->features.rovs)
+         *flags |= DXBC_SFI0_REQUIRES_ROVS;
+
++    if (tpf->program->global_flags & VKD3DSGF_ENABLE_DOUBLE_PRECISION_FLOAT_OPS)
++        *flags |= DXBC_SFI0_REQUIRES_DOUBLES;
++    if (tpf->program->global_flags & VKD3DSGF_ENABLE_11_1_DOUBLE_EXTENSIONS)
++        *flags |= DXBC_SFI0_REQUIRES_11_1_DOUBLE_EXTENSIONS;
+     if (tpf->program->global_flags & VKD3DSGF_ENABLE_MINIMUM_PRECISION)
+         *flags |= DXBC_SFI0_REQUIRES_MINIMUM_PRECISION;
+     if (tpf->program->global_flags & VKD3DSGF_ENABLE_STENCIL_REF)
+diff --git a/tests/hlsl/arithmetic-double.shader_test b/tests/hlsl/arithmetic-double.shader_test
+new file mode 100644
+index 00000000..e203481e
+--- /dev/null
++++ b/tests/hlsl/arithmetic-double.shader_test
+@@ -0,0 +1,201 @@
++[require]
++shader model >= 5.0
++float64
++
++[uav-1]
++stride 16
++size (buffer, 2)
++
++0 0 0 0
++0 0 0 0
++
++% double3 values are wider than a register; they are computed per component.
++% Results need more than float precision: v.x = 1 needs 48 bits, and
++% r.y = 2^-20 is lost with float arithmetic.
++[compute-shader]
++uniform float4 f;
++RWStructuredBuffer<uint4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double3 v = double3(f.xzw) * double(f.x);
++    v += double3(f.y, f.w, f.z) * double(f.z);
++    double3 r = v.zyx;
++    r.y -= double(f.x);
++    u[0] = uint4(asuint(float3(r)), asuint(float(v.x)));
++}
++
++[test]
++% 16777215, -(2^48 - 2^25), 1, 2^-20
++write cbv-0 (0) f32(16777215.0, -281474943156224.0, 1.0, 9.5367431640625e-07)
++dispatch 1 1 1
++probe uav-1 (0) u32(0x41880000, 0x35800000, 0x3f800000, 0x3f800000)
++
++% double3 fma(), negation, a variable updated in a loop and in branches, and
++% double3 function arguments and return values.
++[compute-shader]
++uniform float4 f;
++uniform int4 i;
++RWStructuredBuffer<uint4> u : register(u1);
++
++double3 scale_add(double3 a, double b)
++{
++    return a * b + a;
++}
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double3 acc = double3(1.0, 0.0, 0.0);
++
++    for (int k = 0; k < i.x; ++k)
++    {
++        if (k & 1)
++            acc = fma(acc, double3(f.xyz), -acc);
++        else
++            acc += double3(f.w, 1.0, f.y);
++    }
++    acc = scale_add(acc, f.z);
++    double3 e = -acc;
++    u[0] = uint4(asuint(float((acc.x - 2.0) * 1099511627776.0)), asuint(float2(acc.yz)), asuint(float(e.y)));
++}
++
++[test]
++% 3, 0.75, -0.5, 2^-40
++write cbv-0 (0) f32(3.0, 0.75, -0.5, 9.094947017729282e-13)
++write cbv-0 (4) i32(5, 0, 0, 0)
++dispatch 1 1 1
++probe uav-1 (0) f32(3.5, 0.40625, 0.65625, -0.40625)
++
++% f.w and g.w both hold 2^-30. Only fma retains the 2^-60 residual.
++[compute-shader]
++uniform float4 f;
++uniform float4 g;
++RWStructuredBuffer<float4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double3 x = double3(f.xyz) + double(f.w);
++    double3 c = double3(g.xyz) - double3(f.xyz) * double(f.w) * 2.0;
++    double3 err = fma(x, x, c);
++    precise double3 separate = x * (double3(f.xyz) + double(g.w)) + c;
++    u[0] = float4(float3(err * 1152921504606846976.0), 0.0);
++    u[1] = float4(float3(separate), 0.0);
++}
++
++[test]
++% 1, 3, -2, 2^-30
++write cbv-0 (0) f32(1.0, 3.0, -2.0, 9.313225746154785e-10)
++write cbv-0 (4) f32(-1.0, -9.0, -4.0, 9.313225746154785e-10)
++dispatch 1 1 1
++probe uav-1 (0) f32(1.0, 1.0, 1.0, 0.0)
++probe uav-1 (1) u32(0, 0, 0, 0)
++
++% Scalar double comparisons; 1 + 2^-30 is not representable as a float.
++[compute-shader]
++uniform float4 f;
++RWStructuredBuffer<uint4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double one = double(f.x);
++    double a = one + double(f.y);
++    double n = double(f.z);
++    uint r = 0;
++
++    r |= uint(a > one);
++    r |= uint(a < one) << 1;
++    r |= uint(one < a) << 2;
++    r |= uint(a == one) << 3;
++    r |= uint(a != one) << 4;
++    r |= uint(a >= one) << 5;
++    r |= uint(a <= one) << 6;
++    r |= uint(one == 1.0) << 7;
++    r |= uint(n == one) << 8;
++    r |= uint(n != one) << 9;
++    r |= uint(n < one) << 10;
++    r |= uint(n >= one) << 11;
++    r |= uint(double(f.w) == 0.0) << 12;
++    r |= uint(float(a) > f.x) << 13;
++    u[0] = uint4(r, 0, 0, 0);
++}
++
++[test]
++% 1, 2^-30, NaN, -0.0
++write cbv-0 (0) u32(0x3f800000, 0x30800000, 0x7fc00000, 0x80000000)
++dispatch 1 1 1
++probe uav-1 (0) u32(0x12b5, 0, 0, 0)
++
++% double3 and double2 comparisons.
++[compute-shader]
++uniform float4 f;
++RWStructuredBuffer<uint4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double3 a = double3(f.xyz) + double(f.w);
++    double3 b = double3(f.xyz);
++    double2 c = double2(f.xy);
++    double2 d = double2(f.yx);
++
++    uint3 r = uint3(a > b) | (uint3(a == b) << 1) | (uint3(a < b) << 2) | (uint3(a != b) << 3);
++    uint2 s = uint2(c < d) | (uint2(c >= d) << 2);
++    double2 selected = c.x < d.x ? c : d;
++    u[0] = uint4(r, s.x | (s.y << 1));
++    u[1] = asuint(float4(selected, a.x > b.x ? c.x : c.y, d.y));
++}
++
++[test]
++% 1, -1, 2^30, 2^-30
++write cbv-0 (0) f32(1.0, -1.0, 1073741824.0, 9.313225746154785e-10)
++dispatch 1 1 1
++probe uav-1 (0) u32(9, 9, 2, 6)
++probe uav-1 (1) f32(-1.0, 1.0, 1.0, 1.0)
++
++% double4 values, and conversions between double4 and int4 or uint.
++[compute-shader]
++uniform int4 i;
++RWStructuredBuffer<uint4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double4 d = double4(i) * 0.5;
++
++    d = d.wzyx + double4(1.0, 2.0, 3.0, 4.0);
++    u[0] = asuint(int4(d));
++    u[1] = uint4(uint(d.y * 2.0), 0, 0, 0);
++}
++
++[test]
++write cbv-0 (0) i32(-7, 3, 2000000001, -2000000001)
++dispatch 1 1 1
++probe uav-1 (0) i32(-999999999, 1000000002, 4, 0)
++probe uav-1 (1) u32(2000000005, 0, 0, 0)
++
++% Constants can share the low 32 bits but differ in the high word.
++[compute-shader]
++uniform float4 f;
++RWStructuredBuffer<float4> o : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double x = double(f.x);
++    double y = double(f.y);
++    double a = x + 2.0;
++    double b = x + 3.0;
++    double c = y * 0.5;
++    double d = y * 0.25;
++
++    o[0] = float4(a, b, c, d);
++}
++
++[test]
++write cbv-0 (0) f32(1.0, 8.0, 0.0, 0.0)
++dispatch 1 1 1
++probe uav-1 (0) f32(3.0, 4.0, 4.0, 2.0)
+diff --git a/tests/hlsl/fma.shader_test b/tests/hlsl/fma.shader_test
+new file mode 100644
+index 00000000..ff5c9713
+--- /dev/null
++++ b/tests/hlsl/fma.shader_test
+@@ -0,0 +1,69 @@
++[require]
++shader model >= 5.0
++float64
++
++[uav-1]
++stride 16
++size (buffer, 1)
++
++0 0 0 0
++
++% Double scalar and double2 arithmetic, subtraction, float <-> double casts,
++% and fma().
++% Lane 0 needs 48 bits of precision. fma() must be fused: computed as a
++% separate multiply and add, the third result would be 0.
++[compute-shader]
++uniform float4 f;
++RWStructuredBuffer<uint4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double2 v = double2(f.x, f.z) * double(f.x);
++    v += double2(f.y, f.w) * double(f.z);
++    float2 r = float2(v);
++
++    double x = double(f.z) + double(f.w);
++    double c = double(-f.z) + double(-2.0 * f.w);
++    float e = float(fma(x, x, c));
++    float s = float(x - f.z);
++
++    u[0] = uint4(asuint(r), asuint(e), asuint(s));
++}
++
++[test]
++% 16777215, -(2^48 - 2^25), 1, 2^-30
++write cbv-0 (0) f32(16777215.0, -281474943156224.0, 1.0, 9.313225746154785e-10)
++dispatch 1 1 1
++probe uav-1 (0) u32(0x3f800000, 0x4b7fffff, 0x21800000, 0x30800000)
++
++% Double variables in a loop, double immediates, and int/uint <-> double casts.
++[compute-shader]
++uniform int4 i;
++RWStructuredBuffer<uint4> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    double acc = 0.0;
++
++    for (int k = 0; k < i.y; ++k)
++        acc = acc * 0.5 + double(i.x);
++
++    double2 d = double2(acc, 0.25) * 2.0;
++    u[0] = uint4(asuint(int(acc)), uint(double(asuint(i.z)) + 1.0), asuint(float2(d)));
++}
++
++[test]
++write cbv-0 (0) i32(-7, 3, -1294967296, 0)
++dispatch 1 1 1
++probe uav-1 (0) u32(0xfffffff4, 3000000001, 0xc1c40000, 0x3f000000)
++
++[compute-shader fail]
++RWStructuredBuffer<float> u : register(u1);
++
++    [numthreads(1, 1, 1)]
++void main()
++{
++    u[0] = fma(1.0f, 2.0f, 3.0f);
++}

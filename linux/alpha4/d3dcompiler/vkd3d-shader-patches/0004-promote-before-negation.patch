@@ -1,0 +1,88 @@
+From e4908e03064fd4e9642ab730c081db20337e25ec Mon Sep 17 00:00:00 2001
+From: AllStars101-sudo <53670363+AllStars101-sudo@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 00:21:18 +1100
+Subject: [PATCH] vkd3d-shader/hlsl: Promote the subtrahend before negation.
+
+Lowering float - uint to an addition negated the uint first.
+For example, 1.25 - 1u became 1.25 + 4294967295u. Convert the
+right operand to the common base type before negating it for both
+subtraction and compound assignment. Leave shape checks and
+truncation warnings to the existing binary expression logic.
+---
+ libs/vkd3d-shader/hlsl.y               | 17 +++++++++++++++--
+ tests/hlsl/arithmetic-uint.shader_test | 20 ++++++++++++++++++++
+ 2 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/libs/vkd3d-shader/hlsl.y b/libs/vkd3d-shader/hlsl.y
+index cc46743d..47e553d7 100644
+--- a/libs/vkd3d-shader/hlsl.y
++++ b/libs/vkd3d-shader/hlsl.y
+@@ -1798,6 +1798,19 @@ static struct hlsl_ir_node *add_unary_arithmetic_expr(struct hlsl_ctx *ctx, stru
+     return add_expr(ctx, block, op, args, arg->data_type, loc);
+ }
+
++/* Negate the subtrahend of "arg1 - arg2". The subtrahend is first converted to
++ * the common base type, so that e.g. "float - uint" negates a float, not a uint. */
++static struct hlsl_ir_node *add_subtrahend_neg_expr(struct hlsl_ctx *ctx, struct hlsl_block *block,
++        const struct hlsl_ir_node *arg1, struct hlsl_ir_node *arg2, const struct vkd3d_shader_location *loc)
++{
++    if (hlsl_is_numeric_type(arg1->data_type) && hlsl_is_numeric_type(arg2->data_type)
++            && expr_compatible_data_types(arg1->data_type, arg2->data_type))
++        arg2 = add_cast(ctx, block, arg2, hlsl_change_base_type(ctx, arg2->data_type,
++                expr_common_base_type(arg1->data_type->e.numeric.type, arg2->data_type->e.numeric.type)), loc);
++
++    return add_unary_arithmetic_expr(ctx, block, HLSL_OP1_NEG, arg2, loc);
++}
++
+ static struct hlsl_ir_node *add_unary_bitwise_expr(struct hlsl_ctx *ctx, struct hlsl_block *block,
+         enum hlsl_ir_expr_op op, struct hlsl_ir_node *arg, const struct vkd3d_shader_location *loc)
+ {
+@@ -2255,7 +2268,7 @@ static bool add_assignment(struct hlsl_ctx *ctx, struct hlsl_block *block, struc
+
+     if (assign_op == ASSIGN_OP_SUB)
+     {
+-        if (!(rhs = add_unary_arithmetic_expr(ctx, block, HLSL_OP1_NEG, rhs, &rhs->loc)))
++        if (!(rhs = add_subtrahend_neg_expr(ctx, block, lhs, rhs, &rhs->loc)))
+             return false;
+         assign_op = ASSIGN_OP_ADD;
+     }
+@@ -10356,7 +10369,7 @@ add_expr:
+         {
+             struct hlsl_ir_node *neg;
+
+-            if (!(neg = add_unary_arithmetic_expr(ctx, $3, HLSL_OP1_NEG, node_from_block($3), &@2)))
++            if (!(neg = add_subtrahend_neg_expr(ctx, $3, node_from_block($1), node_from_block($3), &@2)))
+                 YYABORT;
+             $$ = add_binary_expr_merge(ctx, $1, $3, HLSL_OP2_ADD, &@2);
+         }
+diff --git a/tests/hlsl/arithmetic-uint.shader_test b/tests/hlsl/arithmetic-uint.shader_test
+index 75f8a805..6f44bef8 100644
+--- a/tests/hlsl/arithmetic-uint.shader_test
++++ b/tests/hlsl/arithmetic-uint.shader_test
+@@ -27,6 +27,26 @@ float4 main() : SV_TARGET
+ draw quad
+ probe (0, 0) rgba (5.0, 5.0, 4294967296.0, 3.0)
+
++% The uint operand of a mixed float/uint subtraction must be converted to float
++% before it is negated.
++[pixel shader]
++uniform float2 p;
++
++float4 main() : SV_TARGET
++{
++    uint2 lo = uint2(floor(p));
++    float2 f = p - lo;
++    float g = p.x;
++
++    g -= lo.y;
++    return float4(f, g, (p - 1u).y);
++}
++
++[test]
++write cbv-0 (0) f32(1.25, 2.5, 0.0, 0.0)
++draw quad
++probe (0, 0) f32(0.25, 0.5, -0.75, 1.5)
++
+ [pixel shader fail(sm<6)]
+ float4 main() : SV_TARGET
+ {

@@ -1,0 +1,103 @@
+diff --git a/hipbridge/hipbridge_pe_hand.c b/hipbridge/hipbridge_pe_hand.c
+index cee6ce6..5765a52 100644
+--- a/hipbridge/hipbridge_pe_hand.c
++++ b/hipbridge/hipbridge_pe_hand.c
+@@ -657,7 +657,7 @@ int CDECL hipImportExternalMemory(void *out, const void *desc)
+     else if (type != 1) { snprintf(msg, sizeof msg, "amdhip64_7 bridge: external memory type %d not supported\n", type); hb_log(msg); return HIP_NOT_SUPPORTED; }
+     memset(&c, 0, sizeof c); c.fn = F_hipImportExternalMemory; c.a[0] = (uint64_t)(ULONG_PTR)out; c.a[1] = (uint64_t)(ULONG_PTR)d2;
+     r = (int)hb_run(&c);
+-    if (r && fd >= 0) close_fd(fd);   /* HIP owns the fd only after a successful import */
++    if (fd >= 0) close_fd(fd);   /* ROCm imports the dma-buf without consuming the duplicate from handle_fd. */
+     return r;
+ }
+
+@@ -692,7 +692,7 @@ enum { HIP_OUT_OF_MEMORY = 2, HIP_NOT_READY = 600, HOST_MALLOC_FLAGS = 0x4000000
+
+ struct pe_sem { VkSemaphore sem; volatile uint64_t *words; void *ev; int refs; uint64_t signalled; };
+ enum { OP_WAIT, OP_SIGNAL };
+-struct pe_op { struct pe_op *next; struct pe_sem *s; void *stream; void *ev; uint64_t value; int kind, dev, ev_res, warned; double t0; };
++struct pe_op { struct pe_op *next; struct pe_sem *s; void *stream; void *ev; uint64_t value; int kind, dev, warned; double t0; };
+ struct ev_ent { void *ev; int dev; };
+ static INIT_ONCE sem_once = INIT_ONCE_STATIC_INIT;
+ static int sem_inited;
+@@ -890,30 +890,24 @@ static DWORD WINAPI sem_sig_worker(void *arg)
+     EnterCriticalSection(&sem_cs);
+     for (;;)
+     {
+-        struct pe_op *op, *cops[SEM_MAX], *done_h = NULL, *done_t = NULL, **pp, *prev = NULL;
+-        void *cevs[SEM_MAX]; int cres[SEM_MAX]; int nc = 0, k; double youngest = 1e9;
++        struct pe_op *batch, *op, **pp, *tail = NULL;
++        double youngest = 1e9;
+         while (!sig_head) SleepConditionVariableCS(&sig_cv, &sem_cs, INFINITE);
+-        for (op = sig_head; op && nc < SEM_MAX; op = op->next) { cops[nc] = op; cevs[nc] = op->ev; nc++; }
++        /* SEM_MAX limits live fences, not queued signals. Take one complete
++         * snapshot so a blocked stream cannot hide another stream's event.
++         * This is the only consumer. Producers append to a fresh list. */
++        batch = sig_head;
++        sig_head = sig_tail = NULL;
+         LeaveCriticalSection(&sem_cs);
+
+-        for (k = 0; k < nc; k++)
+-            cres[k] = cevs[k] ? raw_hip1(F_hipEventQuery, (UINT64)(ULONG_PTR)cevs[k]) : HIP_OK;
+-
+-        EnterCriticalSection(&sem_cs);
+-        for (k = 0; k < nc; k++)
+-            if (cres[k] != HIP_NOT_READY) cops[k]->ev_res = cres[k];
+-
+-        pp = &sig_head;
++        pp = &batch;
+         while ((op = *pp))
+         {
+-            int ready = 0;
+-            for (k = 0; k < nc; k++) if (cops[k] == op) { ready = (cres[k] != HIP_NOT_READY); break; }
+-            if (ready)
++            int r = op->ev ? raw_hip1(F_hipEventQuery, (UINT64)(ULONG_PTR)op->ev) : HIP_OK;
++            if (r != HIP_NOT_READY)
+             {
+                 *pp = op->next;
+-                op->next = NULL;
+-                if (done_t) done_t->next = op; else done_h = op;
+-                done_t = op;
++                sig_complete_op(op, r);
+             }
+             else
+             {
+@@ -925,15 +919,20 @@ static DWORD WINAPI sem_sig_worker(void *arg)
+                     snprintf(m, sizeof m, "amdhip64_7 bridge: HIP has not reached fence signal %llu after 2 s\n", (unsigned long long)op->value);
+                     hb_log(m); op->warned = 1;
+                 }
+-                prev = op;
++                tail = op;
+                 pp = &op->next;
+             }
+         }
+-        sig_tail = prev;
+-        LeaveCriticalSection(&sem_cs);
+
+-        while ((op = done_h)) { done_h = op->next; sig_complete_op(op, op->ev_res); }
+-        if (youngest < 1e9)
++        EnterCriticalSection(&sem_cs);
++        if (!tail) continue;
++        /* Keep older pending signals ahead of concurrent arrivals. Check
++         * new work immediately and back off only when nothing was added. */
++        tail->next = sig_head;
++        sig_head = batch;
++        if (sig_tail) continue;
++        sig_tail = tail;
++        LeaveCriticalSection(&sem_cs);
+         {
+             LARGE_INTEGER nap; const double us = youngest * 10.0;
+             nap.QuadPart = -(LONGLONG)(10.0 * (us < 20.0 ? 20.0 : us > 100.0 ? 100.0 : us));   /* 100 ns units, relative */
+@@ -1012,7 +1011,12 @@ static DWORD WINAPI sem_worker(void *arg)
+ static BOOL CALLBACK sem_setup(INIT_ONCE *once, void *param, void **ctx)
+ {
+     char v[16]; HANDLE th, th2;
++    HMODULE self;
+     (void)once; (void)param; (void)ctx;
++    /* Both worker modes run until process exit, even if the runtime drops
++     * its last DLL reference while a worker is asleep. */
++    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
++                            (LPCWSTR)(void *)sem_setup, &self)) return FALSE;
+     DWORD n = GetEnvironmentVariableA("NRB_HIP_TRACE", v, sizeof v);
+     sem_trace = n && n < sizeof v ? atoi(v) : 0;
+     n = GetEnvironmentVariableA("NRB_HIP_FENCE_POLL", v, sizeof v);
